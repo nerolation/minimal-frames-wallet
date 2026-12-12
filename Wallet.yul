@@ -20,19 +20,13 @@ object "Wallet" {
     object "runtime" {
         code {
             if iszero(calldatasize()) { stop() }           // receive ETH
-            if callvalue() { revert(0, 0) }                // no function takes value
+            if callvalue() { revert(0, 0) }                // functions take no value
 
             switch shr(224, calldataload(0))
             case 0x5e280e4e { validateTransaction() }      // validateTransaction()
             case 0xbe13f47c { initialize() }               // initialize(address,bytes32)
             case 0x89e6b5fb { transferOwnership() }        // transferOwnership(address,bytes32)
             case 0x4f1ef286 { upgradeToAndCall() }         // upgradeToAndCall(address,bytes)
-            case 0xaada6776 { executeWithVouch() }         // executeWithVouch(address,uint256,bytes,bytes32,uint8,bytes32,bytes32)
-            case 0x1626ba7e { isValidSignature() }         // isValidSignature(bytes32,bytes)
-            case 0x01ffc9a7 { supportsInterface() }        // supportsInterface(bytes4)
-            case 0x150b7a02 { returnSelector() }           // onERC721Received
-            case 0xf23a6e61 { returnSelector() }           // onERC1155Received
-            case 0xbc197c81 { returnSelector() }           // onERC1155BatchReceived
             default { revert(0, 0) }
             stop()
 
@@ -93,67 +87,6 @@ object "Wallet" {
                     if iszero(delegatecall(gas(), implementation, 0, length, 0, 0)) { bubbleRevert() }
                 }
                 setselfdelegate(implementation)            // ends the call
-            }
-
-            // Call a contract that only accepts ecRecover. With EIP-8151, ecRecover returns
-            // the account for the signature (hash, v, r, s) only while the account vouches
-            // for it in its transient storage. The vouch is cleared right after the call.
-            function executeWithVouch() {
-                onlyOwner()
-                if lt(calldatasize(), 0xe4) { revert(0, 0) }
-                let target := calldataload(4)
-                if or(shr(160, target), shr(8, calldataload(0x84))) { revert(0, 0) }   // target and v are clean
-                let position, length := bytesArgument(0x44)
-
-                mstore(0, 0x0a49df071b52ad385cf3b868cfb9a22dcb15cf05316eb181a1c94a3b7ef68e19)   // VOUCH_PREFIX
-                calldatacopy(0x20, 0x64, 0x80)             // hash, v, r, s
-                let slot := keccak256(0, 0xa0)
-
-                calldatacopy(0, position, length)
-                tstore(slot, 1)
-                let ok := call(gas(), target, calldataload(0x24), 0, length, 0, 0)
-                tstore(slot, 0)
-                if iszero(ok) { bubbleRevert() }
-                stop()
-            }
-
-            // ERC-1271. A hash is signed by the account if the transaction proves the
-            // owner's claim over replaySafeHash(hash). The signature argument is not read:
-            // the proof travels in a proof frame.
-            function isValidSignature() {
-                let valid := hasOwnerClaim(replaySafeHash(calldataload(4)))
-                mstore(0, shl(224, 0xffffffff))
-                if valid { mstore(0, shl(224, 0x1626ba7e)) }
-                return(0, 0x20)
-            }
-
-            // The EIP-712 hash of WalletMessage(hash) under this chain and this account.
-            // Signing it cannot approve a transaction or count for another account.
-            function replaySafeHash(hash) -> digest {
-                mstore(0, 0x47e79534a245952e8b16893a336b85a3d9ea9fa8c573f3d803afb92a79469218)   // EIP712Domain(uint256 chainId,address verifyingContract)
-                mstore(0x20, chainid())
-                mstore(0x40, address())
-                let domainSeparator := keccak256(0, 0x60)
-                mstore(0, 0x3c9473fb67618e264edeea5793886a0cf3f1739aba51f11b4a8652724d200b5c)   // WalletMessage(bytes32 hash)
-                mstore(0x20, hash)
-                let structHash := keccak256(0, 0x40)
-                mstore(0, 0x1901)
-                mstore(0x20, domainSeparator)
-                mstore(0x40, structHash)
-                digest := keccak256(0x1e, 0x42)
-            }
-
-            // ERC-165: ERC-165 itself, and the ERC-721 and ERC-1155 token receivers.
-            function supportsInterface() {
-                let id := shr(224, calldataload(4))
-                mstore(0, or(eq(id, 0x01ffc9a7), or(eq(id, 0x150b7a02), eq(id, 0x4e2312e0))))
-                return(0, 0x20)
-            }
-
-            // Token receiver hooks answer with their own selector.
-            function returnSelector() {
-                mstore(0, shl(224, shr(224, calldataload(0))))
-                return(0, 0x20)
             }
 
             // Only the account itself may call: a SENDER frame to the account, which runs

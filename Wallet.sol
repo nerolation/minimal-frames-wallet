@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: CC0-1.0
-pragma solidity >=0.8.25;
+pragma solidity >=0.8.24;
 
 // A minimal wallet for frame transactions (EIP-8141), written in Solidity.
 //
@@ -46,12 +46,6 @@ abstract contract Wallet is WalletInstructions {
     /// storage behind.
     bytes32 constant VERIFIER_SLOT = 0x545958544a9ea8b8f3ad4d7bb054732b7f69fe1e64916058976490e4754a154f;
     bytes32 constant KEY_SLOT = 0xd59a9881660a70db2e19f3b78ea755d3416225e4094bb8524bcc50b3eaaad99b;
-
-    /// keccak256("EIP-8151 vouch").
-    bytes32 constant VOUCH_PREFIX = 0x0a49df071b52ad385cf3b868cfb9a22dcb15cf05316eb181a1c94a3b7ef68e19;
-
-    bytes32 constant DOMAIN_TYPEHASH = keccak256("EIP712Domain(uint256 chainId,address verifyingContract)");
-    bytes32 constant MESSAGE_TYPEHASH = keccak256("WalletMessage(bytes32 hash)");
 
     /// Only the account itself may call: a SENDER frame to the account, which runs only
     /// after an approval.
@@ -109,64 +103,6 @@ abstract contract Wallet is WalletInstructions {
         setselfdelegate(newImplementation);
     }
 
-    /// Call a contract that only accepts ecRecover. With EIP-8151, ecRecover returns the
-    /// account for the signature (hash, v, r, s) only while the account vouches for it in
-    /// its transient storage. The vouch is cleared right after the call.
-    function executeWithVouch(
-        address target,
-        uint256 value,
-        bytes calldata data,
-        bytes32 hash,
-        uint8 v,
-        bytes32 r,
-        bytes32 s
-    ) external onlyOwner {
-        bytes32 slot = vouchSlot(hash, v, r, s);
-        assembly {
-            tstore(slot, 1)
-        }
-        (bool ok, bytes memory result) = target.call{value: value}(data);
-        assembly {
-            tstore(slot, 0)
-        }
-        if (!ok) bubbleRevert(result);
-    }
-
-    /// The transient storage slot that EIP-8151 reads for the signature (hash, v, r, s).
-    function vouchSlot(bytes32 hash, uint8 v, bytes32 r, bytes32 s) private pure returns (bytes32) {
-        return keccak256(abi.encode(VOUCH_PREFIX, hash, v, r, s));
-    }
-
-    /// ERC-1271. A hash is signed by the account if the transaction proves the owner's
-    /// claim over replaySafeHash(hash). The signature argument is not read: the proof
-    /// travels in a proof frame.
-    function isValidSignature(bytes32 hash, bytes calldata) external view returns (bytes4) {
-        return hasOwnerClaim(replaySafeHash(hash)) ? bytes4(0x1626ba7e) : bytes4(0xffffffff);
-    }
-
-    /// ERC-165: ERC-165 itself, and the ERC-721 and ERC-1155 token receivers.
-    function supportsInterface(bytes4 id) external pure returns (bool) {
-        return id == 0x01ffc9a7 || id == 0x150b7a02 || id == 0x4e2312e0;
-    }
-
-    // Token receiver hooks answer with their own selector.
-
-    function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
-        return this.onERC721Received.selector;
-    }
-
-    function onERC1155Received(address, address, uint256, uint256, bytes calldata) external pure returns (bytes4) {
-        return this.onERC1155Received.selector;
-    }
-
-    function onERC1155BatchReceived(address, address, uint256[] calldata, uint256[] calldata, bytes calldata)
-        external
-        pure
-        returns (bytes4)
-    {
-        return this.onERC1155BatchReceived.selector;
-    }
-
     /// Store the verifier and the key. The transaction has to prove the new claim too,
     /// so a key that cannot sign and a zero key are never stored.
     function setOwner(address verifier, bytes32 key) private {
@@ -175,14 +111,6 @@ abstract contract Wallet is WalletInstructions {
             sstore(VERIFIER_SLOT, verifier)
             sstore(KEY_SLOT, key)
         }
-    }
-
-    /// The EIP-712 hash of WalletMessage(hash) under this chain and this account.
-    /// Signing it cannot approve a transaction or count for another account.
-    function replaySafeHash(bytes32 hash) private view returns (bytes32) {
-        bytes32 domainSeparator = keccak256(abi.encode(DOMAIN_TYPEHASH, block.chainid, address(this)));
-        bytes32 structHash = keccak256(abi.encode(MESSAGE_TYPEHASH, hash));
-        return keccak256(abi.encodePacked(hex"1901", domainSeparator, structHash));
     }
 
     /// The claim (owner's verifier, owner's key, message). Never holds while no owner is
