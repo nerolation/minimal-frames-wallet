@@ -10,9 +10,10 @@ Two minimal wallets for frame transactions ([EIP-8141](https://eips.ethereum.org
 | File | What it is |
 | --- | --- |
 | `Wallet.yul` | The wallet as EVM code. The new instructions are emitted as raw bytes, so it compiles to bytecode. |
-| `Wallet.sol` | The same logic for reading. Solidity cannot emit the new instructions, so they are declared without a body and the contract is abstract. |
+| `Wallet.sol` | The same logic for reading. |
 | `SimpleWallet.yul` | The simple wallet as EVM code. |
 | `SimpleWallet.sol` | The same logic for reading. |
+| `Frames.sol` | The constants and new instructions both Solidity files share. Solidity cannot emit the instructions, so they are declared without a body and the contracts are abstract. |
 
 ## Wallet
 

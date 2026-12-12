@@ -2,29 +2,9 @@
 pragma solidity >=0.8.24;
 
 // A minimal wallet for frame transactions (EIP-8141), written in Solidity.
-//
-// Solidity cannot emit the new instructions, so they are declared without a body and
-// the contracts are abstract. This file is for reading. Wallet.yul is the same logic
-// with the instructions as raw bytes.
+// This file is for reading. Wallet.yul is the same logic and compiles to bytecode.
 
-/// The new instructions of EIP-8141 and EIP-7851 that the wallet uses.
-abstract contract WalletInstructions {
-    /// TXPARAM (0xb0): a field of the transaction.
-    function txparam(uint256 param) internal view virtual returns (uint256);
-
-    /// FRAMEPARAM (0xb3): a field of one frame.
-    function frameparam(uint256 frameIndex, uint256 param) internal view virtual returns (uint256);
-
-    /// HASCLAIM (0xb4): whether a proof frame proves (verifier, key, message).
-    function hasclaim(address verifier, bytes32 key, bytes32 message) internal view virtual returns (bool);
-
-    /// APPROVE (0xaa): approve with the given scope. Ends the frame.
-    function approve(uint256 scope) internal virtual;
-
-    /// SETSELFDELEGATE (0xa7): make 0xef0101 || delegate the account's code when the
-    /// frame ends. Ends the call.
-    function setselfdelegate(address delegate) internal virtual;
-}
+import {Frames} from "./Frames.sol";
 
 /// An account delegates to this code with the set-delegate operation of EIP-8141. Its
 /// code becomes 0xef0101 || this contract, and its ECDSA key is switched off. The code
@@ -34,15 +14,7 @@ abstract contract WalletInstructions {
 /// The account has one owner: a verifier and a key. Whoever can prove
 /// (verifier, key, signature hash) in a proof frame controls the account. The verifier
 /// can be a protocol verifier such as LEANSPHINCS_VERIFIER, or any contract verifier.
-abstract contract Wallet is WalletInstructions {
-    uint256 constant TX_SIG_HASH = 0x08;
-    uint256 constant TX_CURRENT_FRAME_INDEX = 0x0a;
-    uint256 constant FRAME_MODE = 0x02;
-    uint256 constant FRAME_ALLOWED_SCOPE = 0x06;
-    uint256 constant VERIFY = 1;
-
-    address constant ENTRY_POINT = address(0xaa);
-
+abstract contract Wallet is Frames {
     /// keccak256("eip8141.wallet.verifier") and keccak256("eip8141.wallet.key").
     /// Not slots 0 and 1: an earlier EIP-7702 delegation of the account may have left
     /// storage behind.
