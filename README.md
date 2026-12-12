@@ -15,22 +15,21 @@ The account has one owner: a verifier and a key, stored as two words. Whoever ca
 
 The wallet does not know the signature scheme. The verifier can be `LEANSPHINCS_VERIFIER`, a later protocol verifier, or a contract verifier, for example one for P-256 or one that checks several signatures.
 
-Frames do the rest. `SENDER` frames call their target directly, a batch is more frames, and the protocol handles nonce and fees. So the wallet has no `execute`, no nonce logic and no signature parsing. It does four things: approve transactions, set its owner, change its owner, and move to other wallet code.
+Frames do the rest. `SENDER` frames call their target directly, a batch is more frames, and the protocol handles nonce and fees. So the wallet has no `execute`, no nonce logic and no signature parsing. It does three things: approve transactions, set its owner, and move to other wallet code.
 
-## Functions
+## What it does
 
-The names follow ERC-4337 accounts and the standards they use.
-
-| Function | Who may call | What it does |
+| Call | Who may call | What it does |
 | --- | --- | --- |
-| `validateTransaction()` | `ENTRY_POINT`, in a `VERIFY` frame | Approves what the frame allows, if the transaction proves the owner's claim over the signature hash. |
-| `initialize(address verifier, bytes32 key)` | the account, once | Sets the first owner. The transaction has to prove the new claim too. |
-| `transferOwnership(address verifier, bytes32 key)` | the owner | Changes the owner, under the same condition. |
-| `upgradeTo(address newImplementation)` | the owner | Moves the account to other wallet code with `SETSELFDELEGATE`. The next frame already runs the new code. |
+| a `VERIFY` frame, empty data | the protocol | Approves what the frame allows, if the transaction proves the owner's claim over the signature hash. |
+| `transferOwnership(address verifier, bytes32 key)` | the account | Sets the owner, the first time and for every change. The transaction has to prove the new claim too. |
+| `upgradeTo(address newImplementation)` | the account, once an owner is set | Moves the account to other wallet code with `SETSELFDELEGATE`. The next frame already runs the new code. |
 | empty data | anyone | Receives ETH. |
 | anything else | | Reverts. |
 
-"The account" is a call from the account to itself: a `SENDER` frame, which runs only after an approval. "The owner" is the same, once an owner is set.
+"The account" is a call from the account to itself: a `SENDER` frame, which runs only after an approval.
+
+A `VERIFY` frame looks the same as for an account without code: empty data. The wallet approves on its owner's claim, where an account without code approves on its ECDSA key. The two function names follow ERC-173 and UUPS, as ERC-4337 accounts use them.
 
 ## Moving an account to the wallet
 
@@ -40,9 +39,9 @@ The names follow ERC-4337 accounts and the standards they use.
 | 1 | `PROOF` | the new verifier | new key, zero `msg`, proof | the new owner signs |
 | 2 | `VERIFY` | sender | empty | the account, still without code, approves on the old key's signature |
 | 3 | `SENDER` | sender | `SET_DELEGATE_SELECTOR`, wallet address | the account's code becomes `0xef0101 \|\| wallet` |
-| 4 | `SENDER` | sender | `initialize(verifier, key)` | the wallet stores the owner |
+| 4 | `SENDER` | sender | `transferOwnership(verifier, key)` | the wallet stores the owner |
 
-Frames 3 and 4 are an atomic batch. If `initialize` fails, the delegation is undone. Without frame 4 the account would be left with ECDSA off and no owner.
+Frames 3 and 4 are an atomic batch. If `transferOwnership` fails, the delegation is undone. Without frame 4 the account would be left with ECDSA off and no owner.
 
 ## Upgrading
 
@@ -53,18 +52,16 @@ Put `upgradeTo` in a `SENDER` frame with `ATOMIC_BATCH_FLAG`, followed by a `SEN
 | Frame | Mode | Target | Data |
 | --- | --- | --- | --- |
 | 0 | `PROOF` | the owner's verifier | key, zero `msg`, proof |
-| 1 | `VERIFY` | sender | selector of `validateTransaction()` |
+| 1 | `VERIFY` | sender | empty |
 | 2 | `SENDER` | anything | the call |
-
-The `VERIFY` frame has to carry the selector. With empty data the wallet only receives ETH and approves nothing.
 
 ## Things to know
 
 - The wallet trusts the verifier it is given. A verifier that accepts every proof gives the account away.
-- The wallet is meant for the set-delegate operation. Under a plain EIP-7702 delegation it cannot be set up: `initialize` needs a frame transaction, and with that delegation no frame transaction of the account can be approved.
-- `initialize` fails if an earlier delegate of the account left an owner in the two storage slots. Use `transferOwnership` in frame 4 then.
+- The wallet is meant for the set-delegate operation. Under a plain EIP-7702 delegation it cannot be set up: `transferOwnership` needs a frame transaction, and with that delegation no frame transaction of the account can be approved.
+- Frame 4 of the migration is not optional. It also overwrites an owner that an earlier delegate of the account may have left in the two storage slots.
 - `upgradeTo` checks that the new implementation holds code that is not a delegation indicator. It cannot see that an implementation created in the same transaction may still be removed by `SELFDESTRUCT` (EIP-6780).
-- Unlike an account without code, the wallet reverts on data it does not know. A mistyped call fails loudly instead of doing nothing, which matters most for `initialize` in the migration.
+- Unlike an account without code, the wallet reverts on data it does not know. A mistyped call fails loudly instead of doing nothing, which matters most for `transferOwnership` in the migration.
 - Not included, on purpose:
   - Token receiver hooks. The account has code now, so safe transfers of ERC-721 and ERC-1155 tokens to it fail. Plain transfers and ERC-20 work.
   - Signatures for contracts. With EIP-8151 active, `ecRecover` returns nothing for the account, and the wallet has no ERC-1271.

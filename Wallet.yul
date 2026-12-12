@@ -18,44 +18,40 @@ object "Wallet" {
     }
     object "runtime" {
         code {
+            // A VERIFY frame of the account. ENTRY_POINT is the caller of a VERIFY frame,
+            // and nothing else can call as ENTRY_POINT. The frame instructions exist only
+            // in frame transactions, so the caller is tested first.
+            if eq(caller(), 0xaa) {                        // ENTRY_POINT
+                let frame := txparam(0x0a)                 // TXPARAM_CURRENT_FRAME_INDEX
+                if eq(frameparam(frame, 0x02), 1) {        // FRAMEPARAM_MODE is VERIFY
+                    validate(frame)
+                }
+            }
+
             if iszero(calldatasize()) { stop() }           // receive ETH
             if callvalue() { revert(0, 0) }                // functions take no value
 
             switch shr(224, calldataload(0))
-            case 0x5e280e4e { validateTransaction() }      // validateTransaction()
-            case 0xbe13f47c { initialize() }               // initialize(address,bytes32)
             case 0x89e6b5fb { transferOwnership() }        // transferOwnership(address,bytes32)
             case 0x3659cfe6 { upgradeTo() }                // upgradeTo(address)
             default { revert(0, 0) }
             stop()
 
-            // VERIFY frame: approve if the transaction proves the owner's claim over the
-            // signature hash. Approves what the frame allows.
-            function validateTransaction() {
-                if iszero(eq(caller(), 0xaa)) { revert(0, 0) }          // ENTRY_POINT
-                if iszero(hasOwnerClaim(txparam(0x08))) { revert(0, 0) }     // TXPARAM_SIG_HASH
-                let frame := txparam(0x0a)                 // TXPARAM_CURRENT_FRAME_INDEX
+            // Approve what the frame allows, if the frame's data is empty and the
+            // transaction proves the owner's claim over the signature hash.
+            function validate(frame) {
+                if calldatasize() { revert(0, 0) }
+                let message := txparam(0x08)               // TXPARAM_SIG_HASH
+                if iszero(hasclaim(sload(verifierSlot()), sload(keySlot()), message)) { revert(0, 0) }
                 approve(0, 0, frameparam(frame, 0x06))     // FRAMEPARAM_ALLOWED_SCOPE; ends the frame
             }
 
-            // Set the first owner. Called once, in the migration transaction, right after
-            // the set-delegate operation.
-            function initialize() {
-                onlySelf()
-                if sload(verifierSlot()) { revert(0, 0) }  // already initialized
-                setOwner()
-            }
-
-            // Change the owner.
-            function transferOwnership() {
-                onlyOwner()
-                setOwner()
-            }
-
-            // Store the verifier and the key from the arguments. The transaction has to
+            // Set the owner: first in the migration transaction, right after the
+            // set-delegate operation, and later to change it. The transaction has to
             // prove the new claim too, so a key that cannot sign, a zero key and a
             // malformed verifier are never stored.
-            function setOwner() {
+            function transferOwnership() {
+                onlySelf()
                 let verifier := calldataload(4)
                 let key := calldataload(0x24)
                 if iszero(hasclaim(verifier, key, txparam(0x08))) { revert(0, 0) }
@@ -67,7 +63,10 @@ object "Wallet" {
             // Move the account to other wallet code. The account's code changes when the
             // frame ends, so the next frame already runs the new code and can set it up.
             function upgradeTo() {
-                onlyOwner()
+                onlySelf()
+                // Not before an owner is set: the account would be left with ECDSA off
+                // and nobody in control.
+                if iszero(sload(verifierSlot())) { revert(0, 0) }
                 let implementation := calldataload(4)
                 if shr(160, implementation) { revert(0, 0) }
                 // The new code must not be a delegation indicator, or the account can
@@ -84,19 +83,6 @@ object "Wallet" {
             // only after an approval.
             function onlySelf() {
                 if iszero(eq(caller(), address())) { revert(0, 0) }
-            }
-
-            // The account itself, and only once an owner is set. Before that, the one
-            // thing the account can do is initialize.
-            function onlyOwner() {
-                onlySelf()
-                if iszero(sload(verifierSlot())) { revert(0, 0) }
-            }
-
-            // The claim (owner's verifier, owner's key, message). Never holds while no
-            // owner is set: no proof frame has a zero key.
-            function hasOwnerClaim(message) -> yes {
-                yes := hasclaim(sload(verifierSlot()), sload(keySlot()), message)
             }
 
             // keccak256("eip8141.wallet.verifier") and keccak256("eip8141.wallet.key").

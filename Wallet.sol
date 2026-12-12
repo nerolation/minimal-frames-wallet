@@ -37,7 +37,9 @@ abstract contract WalletInstructions {
 abstract contract Wallet is WalletInstructions {
     uint256 constant TX_SIG_HASH = 0x08;
     uint256 constant TX_CURRENT_FRAME_INDEX = 0x0a;
+    uint256 constant FRAME_MODE = 0x02;
     uint256 constant FRAME_ALLOWED_SCOPE = 0x06;
+    uint256 constant VERIFY = 1;
 
     address constant ENTRY_POINT = address(0xaa);
 
@@ -54,53 +56,34 @@ abstract contract Wallet is WalletInstructions {
         _;
     }
 
-    /// The account itself, and only once an owner is set. Before that, the one thing the
-    /// account can do is initialize.
-    modifier onlyOwner() {
-        if (msg.sender != address(this)) revert();
-        (address verifier,) = owner();
-        if (verifier == address(0)) revert();
-        _;
+    /// Every call that is not one of the two functions below.
+    fallback() external payable {
+        // A VERIFY frame of the account. ENTRY_POINT is the caller of a VERIFY frame,
+        // and nothing else can call as ENTRY_POINT. The frame instructions exist only
+        // in frame transactions, so the caller is tested first.
+        if (msg.sender == ENTRY_POINT) {
+            uint256 frame = txparam(TX_CURRENT_FRAME_INDEX);
+            if (frameparam(frame, FRAME_MODE) == VERIFY) {
+                validate(frame);
+            }
+        }
+        // Otherwise only empty data is accepted: a plain ETH transfer.
+        if (msg.data.length != 0) revert();
     }
 
-    receive() external payable {}
-
-    /// VERIFY frame: approve if the transaction proves the owner's claim over the
-    /// signature hash. Approves what the frame allows.
-    function validateTransaction() external {
-        if (msg.sender != ENTRY_POINT) revert();
-        if (!hasOwnerClaim(bytes32(txparam(TX_SIG_HASH)))) revert();
-        uint256 frame = txparam(TX_CURRENT_FRAME_INDEX);
+    /// Approve what the frame allows, if the frame's data is empty and the transaction
+    /// proves the owner's claim over the signature hash.
+    function validate(uint256 frame) private {
+        if (msg.data.length != 0) revert();
+        (address verifier, bytes32 key) = owner();
+        if (!hasclaim(verifier, key, bytes32(txparam(TX_SIG_HASH)))) revert();
         approve(frameparam(frame, FRAME_ALLOWED_SCOPE));
     }
 
-    /// Set the first owner. Called once, in the migration transaction, right after the
-    /// set-delegate operation.
-    function initialize(address verifier, bytes32 key) external onlySelf {
-        (address current,) = owner();
-        if (current != address(0)) revert(); // already initialized
-        setOwner(verifier, key);
-    }
-
-    /// Change the owner.
-    function transferOwnership(address verifier, bytes32 key) external onlyOwner {
-        setOwner(verifier, key);
-    }
-
-    /// Move the account to other wallet code. The account's code changes when the frame
-    /// ends, so the next frame already runs the new code and can set it up.
-    function upgradeTo(address newImplementation) external onlyOwner {
-        // The new code must not be a delegation indicator, or the account can never act
-        // again. No deployed code starts with 0xef (EIP-3541); every delegation indicator
-        // does.
-        bytes memory code = newImplementation.code;
-        if (code.length == 0 || code[0] == 0xef) revert();
-        setselfdelegate(newImplementation);
-    }
-
-    /// Store the verifier and the key. The transaction has to prove the new claim too,
-    /// so a key that cannot sign and a zero key are never stored.
-    function setOwner(address verifier, bytes32 key) private {
+    /// Set the owner: first in the migration transaction, right after the set-delegate
+    /// operation, and later to change it. The transaction has to prove the new claim
+    /// too, so a key that cannot sign and a zero key are never stored.
+    function transferOwnership(address verifier, bytes32 key) external onlySelf {
         if (!hasclaim(verifier, key, bytes32(txparam(TX_SIG_HASH)))) revert();
         assembly {
             sstore(VERIFIER_SLOT, verifier)
@@ -108,11 +91,19 @@ abstract contract Wallet is WalletInstructions {
         }
     }
 
-    /// The claim (owner's verifier, owner's key, message). Never holds while no owner is
-    /// set: no proof frame has a zero key.
-    function hasOwnerClaim(bytes32 message) private view returns (bool) {
-        (address verifier, bytes32 key) = owner();
-        return hasclaim(verifier, key, message);
+    /// Move the account to other wallet code. The account's code changes when the frame
+    /// ends, so the next frame already runs the new code and can set it up.
+    function upgradeTo(address newImplementation) external onlySelf {
+        // Not before an owner is set: the account would be left with ECDSA off and
+        // nobody in control.
+        (address verifier,) = owner();
+        if (verifier == address(0)) revert();
+        // The new code must not be a delegation indicator, or the account can never act
+        // again. No deployed code starts with 0xef (EIP-3541); every delegation indicator
+        // does.
+        bytes memory code = newImplementation.code;
+        if (code.length == 0 || code[0] == 0xef) revert();
+        setselfdelegate(newImplementation);
     }
 
     function owner() private view returns (address verifier, bytes32 key) {
