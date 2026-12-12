@@ -9,8 +9,7 @@
 // (verifier, key, signature hash) in a proof frame controls the account. The verifier
 // can be a protocol verifier such as LEANSPHINCS_VERIFIER, or any contract verifier.
 //
-// Unlike Wallet.sol, this code does not decode its arguments in full. Where that
-// matters, it checks them by hand. See README.md.
+// Unlike Wallet.sol, this code does not decode its arguments in full. See README.md.
 
 object "Wallet" {
     code {
@@ -26,7 +25,7 @@ object "Wallet" {
             case 0x5e280e4e { validateTransaction() }      // validateTransaction()
             case 0xbe13f47c { initialize() }               // initialize(address,bytes32)
             case 0x89e6b5fb { transferOwnership() }        // transferOwnership(address,bytes32)
-            case 0x4f1ef286 { upgradeToAndCall() }         // upgradeToAndCall(address,bytes)
+            case 0x3659cfe6 { upgradeTo() }                // upgradeTo(address)
             default { revert(0, 0) }
             stop()
 
@@ -65,12 +64,10 @@ object "Wallet" {
                 stop()
             }
 
-            // Move the account to other wallet code. If data is not empty, the new code
-            // first runs it as the account, with DELEGATECALL, for example to set itself
-            // up. The account's code changes when the frame ends.
-            function upgradeToAndCall() {
+            // Move the account to other wallet code. The account's code changes when the
+            // frame ends, so the next frame already runs the new code and can set it up.
+            function upgradeTo() {
                 onlyOwner()
-                if lt(calldatasize(), 0x44) { revert(0, 0) }
                 let implementation := calldataload(4)
                 if shr(160, implementation) { revert(0, 0) }
                 // The new code must not be a delegation indicator, or the account can
@@ -80,12 +77,6 @@ object "Wallet" {
                 mstore(0, 0)
                 extcodecopy(implementation, 0, 0, 1)
                 if eq(byte(0, mload(0)), 0xef) { revert(0, 0) }
-
-                let position, length := bytesArgument(0x24)
-                if length {
-                    calldatacopy(0, position, length)
-                    if iszero(delegatecall(gas(), implementation, 0, length, 0, 0)) { bubbleRevert() }
-                }
                 setselfdelegate(implementation)            // ends the call
             }
 
@@ -106,22 +97,6 @@ object "Wallet" {
             // owner is set: no proof frame has a zero key.
             function hasOwnerClaim(message) -> yes {
                 yes := hasclaim(sload(verifierSlot()), sload(keySlot()), message)
-            }
-
-            // Where a bytes argument starts and how long it is, given the position of its
-            // offset word. Reverts unless it lies inside the calldata.
-            function bytesArgument(head) -> position, length {
-                let offset := calldataload(head)
-                if gt(offset, 0xffffffff) { revert(0, 0) }
-                length := calldataload(add(4, offset))
-                if gt(length, 0xffffffff) { revert(0, 0) }
-                position := add(offset, 0x24)
-                if gt(add(position, length), calldatasize()) { revert(0, 0) }
-            }
-
-            function bubbleRevert() {
-                returndatacopy(0, 0, returndatasize())
-                revert(0, returndatasize())
             }
 
             // keccak256("eip8141.wallet.verifier") and keccak256("eip8141.wallet.key").

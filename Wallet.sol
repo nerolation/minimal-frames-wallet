@@ -87,19 +87,14 @@ abstract contract Wallet is WalletInstructions {
         setOwner(verifier, key);
     }
 
-    /// Move the account to other wallet code. If data is not empty, the new code first
-    /// runs it as the account, with DELEGATECALL, for example to set itself up. The
-    /// account's code changes when the frame ends.
-    function upgradeToAndCall(address newImplementation, bytes calldata data) external onlyOwner {
+    /// Move the account to other wallet code. The account's code changes when the frame
+    /// ends, so the next frame already runs the new code and can set it up.
+    function upgradeTo(address newImplementation) external onlyOwner {
         // The new code must not be a delegation indicator, or the account can never act
         // again. No deployed code starts with 0xef (EIP-3541); every delegation indicator
         // does.
         bytes memory code = newImplementation.code;
         if (code.length == 0 || code[0] == 0xef) revert();
-        if (data.length > 0) {
-            (bool ok, bytes memory result) = newImplementation.delegatecall(data);
-            if (!ok) bubbleRevert(result);
-        }
         setselfdelegate(newImplementation);
     }
 
@@ -124,12 +119,6 @@ abstract contract Wallet is WalletInstructions {
         assembly {
             verifier := sload(VERIFIER_SLOT)
             key := sload(KEY_SLOT)
-        }
-    }
-
-    function bubbleRevert(bytes memory result) private pure {
-        assembly {
-            revert(add(result, 0x20), mload(result))
         }
     }
 }

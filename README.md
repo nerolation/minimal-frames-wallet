@@ -26,7 +26,7 @@ The names follow ERC-4337 accounts and the standards they use.
 | `validateTransaction()` | `ENTRY_POINT`, in a `VERIFY` frame | Approves what the frame allows, if the transaction proves the owner's claim over the signature hash. |
 | `initialize(address verifier, bytes32 key)` | the account, once | Sets the first owner. The transaction has to prove the new claim too. |
 | `transferOwnership(address verifier, bytes32 key)` | the owner | Changes the owner, under the same condition. |
-| `upgradeToAndCall(address newImplementation, bytes data)` | the owner | Moves the account to other wallet code with `SETSELFDELEGATE`. If `data` is not empty, the new code first runs it as the account. |
+| `upgradeTo(address newImplementation)` | the owner | Moves the account to other wallet code with `SETSELFDELEGATE`. The next frame already runs the new code. |
 | empty data | anyone | Receives ETH. |
 | anything else | | Reverts. |
 
@@ -44,6 +44,10 @@ The names follow ERC-4337 accounts and the standards they use.
 
 Frames 3 and 4 are an atomic batch. If `initialize` fails, the delegation is undone. Without frame 4 the account would be left with ECDSA off and no owner.
 
+## Upgrading
+
+Put `upgradeTo` in a `SENDER` frame with `ATOMIC_BATCH_FLAG`, followed by a `SENDER` frame that calls the new code, for example to set it up. If that call fails, the upgrade is undone.
+
 ## A transaction afterwards
 
 | Frame | Mode | Target | Data |
@@ -59,14 +63,13 @@ The `VERIFY` frame has to carry the selector. With empty data the wallet only re
 - The wallet trusts the verifier it is given. A verifier that accepts every proof gives the account away.
 - The wallet is meant for the set-delegate operation. Under a plain EIP-7702 delegation it cannot be set up: `initialize` needs a frame transaction, and with that delegation no frame transaction of the account can be approved.
 - `initialize` fails if an earlier delegate of the account left an owner in the two storage slots. Use `transferOwnership` in frame 4 then.
-- The `data` of `upgradeToAndCall` runs as the account and can do anything the account can, including setting a new owner. A call it makes to the account still reaches the old code, since the account's code only changes when the frame ends.
-- `upgradeToAndCall` checks that the new implementation holds code that is not a delegation indicator. It cannot see that an implementation created in the same transaction may still be removed by `SELFDESTRUCT` (EIP-6780).
+- `upgradeTo` checks that the new implementation holds code that is not a delegation indicator. It cannot see that an implementation created in the same transaction may still be removed by `SELFDESTRUCT` (EIP-6780).
 - Unlike an account without code, the wallet reverts on data it does not know. A mistyped call fails loudly instead of doing nothing, which matters most for `initialize` in the migration.
 - Not included, on purpose:
   - Token receiver hooks. The account has code now, so safe transfers of ERC-721 and ERC-1155 tokens to it fail. Plain transfers and ERC-20 work.
   - Signatures for contracts. With EIP-8151 active, `ecRecover` returns nothing for the account, and the wallet has no ERC-1271.
   - More than one owner, and recovery.
-- All of these can be added with a contract verifier or with `upgradeToAndCall`.
+- All of these can be added with a contract verifier or with `upgradeTo`.
 
 ## Compile
 
