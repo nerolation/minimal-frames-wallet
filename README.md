@@ -13,6 +13,7 @@ Two minimal wallets for frame transactions ([EIP-8141](https://eips.ethereum.org
 | `Wallet.sol` | The same logic for reading. |
 | `SimpleWallet.yul` | The simple wallet as EVM code. |
 | `SimpleWallet.sol` | The same logic for reading. |
+| `SimpleWallet.lean` | A model of the simple wallet in Lean 4, with theorems on when it approves. Not yet checked by Lean. |
 | `Frames.sol` | The constants and new instructions both Solidity files share. Solidity cannot emit the instructions, so they are declared without a body and the contracts are abstract. |
 
 ## Wallet
@@ -112,6 +113,7 @@ solc --strict-assembly --bin Wallet.yul
 solc --strict-assembly --bin SimpleWallet.yul
 solc Wallet.sol
 solc SimpleWallet.sol
+lean SimpleWallet.lean
 ```
 
 The Solidity files only type-check.
