@@ -1,6 +1,9 @@
 # Minimal frames wallet
 
-A minimal wallet for frame transactions ([EIP-8141](https://eips.ethereum.org/EIPS/eip-8141)). An existing account moves to it in one transaction and keeps its address. Afterwards its ECDSA key is switched off and the wallet's owner controls it, for example a post-quantum key.
+Two minimal wallets for frame transactions ([EIP-8141](https://eips.ethereum.org/EIPS/eip-8141)). An existing account moves to one of them in one transaction and keeps its address. Afterwards its ECDSA key is switched off and the wallet's owner controls it, for example a post-quantum key.
+
+- `Wallet` has an owner that can be changed, and can move to other wallet code.
+- `SimpleWallet` has neither. Its owner is fixed for good, like the key of an account today.
 
 > Based on the current drafts of EIP-8141 and [EIP-7851](https://eips.ethereum.org/EIPS/eip-7851). Details may still change. The code is not audited, and no client runs it yet.
 
@@ -8,8 +11,10 @@ A minimal wallet for frame transactions ([EIP-8141](https://eips.ethereum.org/EI
 | --- | --- |
 | `Wallet.yul` | The wallet as EVM code. The new instructions are emitted as raw bytes, so it compiles to bytecode. |
 | `Wallet.sol` | The same logic for reading. Solidity cannot emit the new instructions, so they are declared without a body and the contract is abstract. |
+| `SimpleWallet.yul` | The simple wallet as EVM code. |
+| `SimpleWallet.sol` | The same logic for reading. |
 
-## Design
+## Wallet
 
 The account has one owner: a verifier and a key, stored as two words. Whoever can prove the claim `(verifier, key, signature hash)` in a proof frame controls the account.
 
@@ -17,7 +22,7 @@ The wallet does not know the signature scheme. The verifier can be `LEANSPHINCS_
 
 Frames do the rest. `SENDER` frames call their target directly, a batch is more frames, and the protocol handles nonce and fees. So the wallet has no `execute`, no nonce logic and no signature parsing. It does three things: approve transactions, set its owner, and move to other wallet code.
 
-## What it does
+### What it does
 
 | Call | Who may call | What it does |
 | --- | --- | --- |
@@ -31,7 +36,7 @@ Frames do the rest. `SENDER` frames call their target directly, a batch is more 
 
 A `VERIFY` frame looks the same as for an account without code: empty data. The wallet approves on its owner's claim, where an account without code approves on its ECDSA key. The two function names follow ERC-173 and UUPS, as ERC-4337 accounts use them.
 
-## Moving an account to the wallet
+### Moving an account to the wallet
 
 | Frame | Mode | Target | Data | What happens |
 | --- | --- | --- | --- | --- |
@@ -43,11 +48,11 @@ A `VERIFY` frame looks the same as for an account without code: empty data. The 
 
 Frames 3 and 4 are an atomic batch. If `transferOwnership` fails, the delegation is undone. Without frame 4 the account would be left with ECDSA off and no owner.
 
-## Upgrading
+### Upgrading
 
 Put `upgradeTo` in a `SENDER` frame with `ATOMIC_BATCH_FLAG`, followed by a `SENDER` frame that calls the new code, for example to set it up. If that call fails, the upgrade is undone.
 
-## A transaction afterwards
+### A transaction afterwards
 
 | Frame | Mode | Target | Data |
 | --- | --- | --- | --- |
@@ -55,7 +60,7 @@ Put `upgradeTo` in a `SENDER` frame with `ATOMIC_BATCH_FLAG`, followed by a `SEN
 | 1 | `VERIFY` | sender | empty |
 | 2 | `SENDER` | anything | the call |
 
-## Things to know
+### Things to know
 
 - The wallet trusts the verifier it is given. A verifier that accepts every proof gives the account away.
 - The wallet is meant for the set-delegate operation. Under a plain EIP-7702 delegation it cannot be set up: `transferOwnership` needs a frame transaction, and with that delegation no frame transaction of the account can be approved.
@@ -68,14 +73,47 @@ Put `upgradeTo` in a `SENDER` frame with `ATOMIC_BATCH_FLAG`, followed by a `SEN
   - More than one owner, and recovery.
 - All of these can be added with a contract verifier or with `upgradeTo`.
 
+## SimpleWallet
+
+`SimpleWallet` behaves like an account without code, with another key. The owner, a verifier and a key, is written into the code when the wallet is deployed. There is no storage and no function.
+
+| Call | What it does |
+| --- | --- |
+| a `VERIFY` frame, empty data | Approves what the frame allows, if the transaction proves the owner's claim over the signature hash. |
+| anything else | Succeeds and does nothing, like a call to an account without code. This is also how the account receives ETH. |
+
+Each account deploys its own instance and delegates to it:
+
+| Frame | Mode | Target | Data | What happens |
+| --- | --- | --- | --- | --- |
+| 0 | `PROOF` | `SECP256K1_VERIFIER` | address, zero `msg`, ECDSA signature | the old key signs |
+| 1 | `PROOF` | the new verifier | new key, zero `msg`, proof | the new owner signs |
+| 2 | `VERIFY` | sender | empty | the account, still without code, approves on the old key's signature |
+| 3 | `SENDER` | a `CREATE2` factory | the wallet's code, `verifier`, `key` | the instance is deployed |
+| 4 | `SENDER` | sender | `SET_DELEGATE_SELECTOR`, instance address | the account's code becomes `0xef0101 \|\| instance` |
+
+Frames 3 and 4 are an atomic batch, and the factory has to revert when the deployment fails. Otherwise a failed frame 3 followed by frame 4 would leave the account with ECDSA off and a delegate without code.
+
+The instance can only be deployed in a transaction that proves the owner's claim, here by frame 1. So an instance whose owner cannot sign never exists. There is no setup call: once frame 4 has run, the owner is in control.
+
+Afterwards a transaction looks as for `Wallet`: a proof frame, a `VERIFY` frame with empty data, and the calls.
+
+Things to know:
+
+- Nothing can be changed afterwards. If the key is lost or its scheme breaks, the account is lost. Use `Wallet` if that should be fixable.
+- The verifier is trusted in the same way as for `Wallet`, and for good. Do not use a contract verifier whose code could ever change.
+- As for `Wallet`, the account has code, so safe transfers of ERC-721 and ERC-1155 tokens to it fail, and it cannot sign for contracts.
+
 ## Compile
 
 ```sh
 solc --strict-assembly --bin Wallet.yul
+solc --strict-assembly --bin SimpleWallet.yul
 solc Wallet.sol
+solc SimpleWallet.sol
 ```
 
-The Solidity file only type-checks.
+The Solidity files only type-check.
 
 ## License
 
