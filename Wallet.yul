@@ -61,22 +61,22 @@ object "Wallet" {
             }
 
             // Move the account to other wallet code. The account's code changes when the
-            // frame ends, so the next frame already runs the new code and can set it up.
+            // frame ends, so the next frame already runs the new delegate and can set it up.
             function upgradeTo() {
                 onlySelf()
                 // Not before an owner is set: the account would be left with ECDSA off
                 // and nobody in control.
                 if iszero(sload(verifierSlot())) { revert(0, 0) }
-                let implementation := calldataload(4)
-                if shr(160, implementation) { revert(0, 0) }
-                // The new code must not be a delegation indicator, or the account can
+                let delegate := calldataload(4)
+                if shr(160, delegate) { revert(0, 0) }
+                // The delegate must hold code that is not a delegation indicator, or the account can
                 // never act again. No deployed code starts with 0xef (EIP-3541); every
                 // delegation indicator does.
-                if iszero(extcodesize(implementation)) { revert(0, 0) }
+                if iszero(extcodesize(delegate)) { revert(0, 0) }
                 mstore(0, 0)
-                extcodecopy(implementation, 0, 0, 1)
+                extcodecopy(delegate, 0, 0, 1)
                 if eq(byte(0, mload(0)), 0xef) { revert(0, 0) }
-                setselfdelegate(implementation)            // ends the call
+                setselfdelegate(delegate)            // ends the call
             }
 
             // Only the account itself may call: a SENDER frame to the account, which runs

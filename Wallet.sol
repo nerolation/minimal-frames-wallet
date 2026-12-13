@@ -64,18 +64,18 @@ abstract contract Wallet is Frames {
     }
 
     /// Move the account to other wallet code. The account's code changes when the frame
-    /// ends, so the next frame already runs the new code and can set it up.
-    function upgradeTo(address newImplementation) external onlySelf {
+    /// ends, so the next frame already runs the new delegate and can set it up.
+    function upgradeTo(address delegate) external onlySelf {
         // Not before an owner is set: the account would be left with ECDSA off and
         // nobody in control.
         (address verifier,) = owner();
         if (verifier == address(0)) revert();
-        // The new code must not be a delegation indicator, or the account can never act
+        // The delegate must hold code that is not a delegation indicator, or the account can never act
         // again. No deployed code starts with 0xef (EIP-3541); every delegation indicator
         // does.
-        bytes memory code = newImplementation.code;
+        bytes memory code = delegate.code;
         if (code.length == 0 || code[0] == 0xef) revert();
-        setselfdelegate(newImplementation);
+        setselfdelegate(delegate);
     }
 
     function owner() private view returns (address verifier, bytes32 key) {
